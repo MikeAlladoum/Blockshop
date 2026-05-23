@@ -146,12 +146,29 @@ router.get('/token/:address', async (req, res) => {
     if (!getIsConnected()) return res.json({ success: true, mock: true, balance: '0', lifetimeEarned: '0', symbol: 'BST' });
 
     const tok = getToken();
-    if (!tok) return res.json({ success: true, balance: '0', symbol: 'BST' });
+    if (!tok) return res.json({ success: true, balance: '0', lifetimeEarned: '0', symbol: 'BST' });
 
-    const bal = await tok.balanceOf(address);
-    const lif = await tok.lifetimeEarned(address);
-    res.json({ success: true, balance: ethers.formatEther(bal), lifetimeEarned: ethers.formatEther(lif), symbol: 'BST' });
+    try {
+      const bal = await tok.balanceOf(address);
+      let lif = '0';
+      try {
+        lif = await tok.lifetimeEarned(address);
+      } catch (e) {
+        console.warn('⚠️ lifetimeEarned not available:', e.message);
+        lif = '0'; // Default to 0 if function doesn't exist
+      }
+      res.json({ 
+        success: true, 
+        balance: ethers.formatEther(bal), 
+        lifetimeEarned: ethers.formatEther(lif), 
+        symbol: 'BST' 
+      });
+    } catch (innerErr) {
+      console.error('❌ Token balance fetch error:', innerErr.message);
+      res.json({ success: true, balance: '0', lifetimeEarned: '0', symbol: 'BST' });
+    }
   } catch (err) {
+    console.error('❌ Token endpoint error:', err.message);
     res.status(500).json({ success: false, message: err.message });
   }
 });

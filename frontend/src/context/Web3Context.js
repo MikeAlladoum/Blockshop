@@ -7,11 +7,33 @@ import toast from 'react-hot-toast';
 import MarketplaceABI from '../contracts/BlockShopMarketplace.json';
 import TokenABI from '../contracts/BlockShopToken.json';
 
-// ─── Ganache Local Network ──────────────────────────────────────────────────
-const GANACHE_CHAIN_ID    = 1337;
-const GANACHE_CHAIN_ID_HEX = '0x539';  // 1337 in hex
-const GANACHE_RPC_URL     = 'http://127.0.0.1:7545';
-const GANACHE_CHAIN_NAME  = 'Ganache Local';
+// ─── Hardhat Local Network ──────────────────────────────────────────────────
+const GANACHE_CHAIN_ID    = 31337;
+const GANACHE_CHAIN_ID_HEX = '0x7a69';  // 31337 in hex
+const GANACHE_RPC_URL     = 'http://127.0.0.1:8545';
+const GANACHE_CHAIN_NAME  = 'Hardhat Local';
+
+// ─── DEVELOPMENT MODE: Test accounts for Hardhat (without MetaMask) ─────────
+// These are the pre-funded test accounts in Hardhat's deterministic setup
+const DEV_TEST_ACCOUNTS = [
+  { 
+    address: '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266',
+    privateKey: '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80',
+    label: 'Account #0 (Seller/Deployer)' 
+  },
+  { 
+    address: '0x70997970C51812dc3A010C7d01b50e0d17dc79C8',
+    privateKey: '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d',
+    label: 'Account #1' 
+  },
+  { 
+    address: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+    privateKey: '0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a',
+    label: 'Account #2 (Buyer - 11000 ETH)' 
+  },
+];
+
+const DEV_MODE = process.env.REACT_APP_DEV_MODE === 'true';
 
 const Web3Context = createContext(null);
 
@@ -98,21 +120,40 @@ export function Web3Provider({ children }) {
   // MetaMask event listeners
   useEffect(() => {
     if (!window.ethereum) return;
+    
     const onAccountsChanged = (accounts) => {
-      if (accounts.length === 0) { disconnect(); }
-      else {
-        setAccount(accounts[0]);
-        localStorage.setItem('blockshop_account', accounts[0]);
+      // Account was disconnected
+      if (accounts.length === 0) {
+        disconnect();
+        toast.error('MetaMask account disconnected');
+      } else {
+        const newAccount = accounts[0];
+        // Only update if account actually changed
+        if (account && account.toLowerCase() !== newAccount.toLowerCase()) {
+          setAccount(newAccount);
+          localStorage.setItem('blockshop_account', newAccount);
+          toast.success(`Switched to: ${newAccount.slice(0, 6)}...${newAccount.slice(-4)}`);
+        } else if (!account) {
+          // First connection after page load
+          setAccount(newAccount);
+          localStorage.setItem('blockshop_account', newAccount);
+        }
       }
     };
-    const onChainChanged = () => window.location.reload();
+    
+    const onChainChanged = () => {
+      toast.loading('Network changed. Reloading…');
+      setTimeout(() => window.location.reload(), 1000);
+    };
+    
     window.ethereum.on('accountsChanged', onAccountsChanged);
     window.ethereum.on('chainChanged', onChainChanged);
+    
     return () => {
       window.ethereum.removeListener('accountsChanged', onAccountsChanged);
       window.ethereum.removeListener('chainChanged', onChainChanged);
     };
-  }, []);
+  }, [account]);
 
   // ── Switch MetaMask to Ganache ────────────────────────────────────────────
   const switchToLocalNetwork = useCallback(async () => {
@@ -149,22 +190,79 @@ export function Web3Provider({ children }) {
   }, []);
 
   const connect = async () => {
+    console.log('🔗 [Web3Context.connect] Starting wallet connection');
+
     if (!window.ethereum) {
+      console.warn('⚠️ [Web3Context.connect] MetaMask not detected');
+      
+      // ─ DEVELOPMENT MODE: Use test wallet from Hardhat ─────────────────────
+      if (DEV_MODE || process.env.NODE_ENV === 'development') {
+        console.log('💡 [Web3Context.connect] DEV MODE ACTIVE: Using Hardhat test account #2 (Buyer)');
+        
+        try {
+          // Use test account #2 (Buyer with 11000 ETH)
+          const testAccount = DEV_TEST_ACCOUNTS[2];
+          console.log('🔑 [Web3Context.connect] Connecting with:', testAccount.label);
+          
+          // Create a wallet connected to Hardhat RPC
+          const provider = new ethers.JsonRpcProvider(GANACHE_RPC_URL);
+          const wallet = new ethers.Wallet(testAccount.privateKey, provider);
+          
+          const addr = wallet.address;
+          console.log('✅ [Web3Context.connect] Account connected:', addr);
+          
+          setAccount(addr);
+          localStorage.setItem('blockshop_account', addr);
+          localStorage.setItem('blockshop_dev_mode', 'true');
+          
+          setNetwork({ name: GANACHE_CHAIN_NAME, chainId: GANACHE_CHAIN_ID });
+          
+          // Fetch balance
+          const bal = await provider.getBalance(addr);
+          const balEth = ethers.formatEther(bal);
+          console.log('💰 [Web3Context.connect] Account balance:', balEth, 'ETH');
+          setBalance(balEth);
+          
+          toast.success(`🔧 DEV MODE: Connected Account #2\n${shortenAddress(addr)}`);
+          loadDeployment();
+          
+          console.log('✅ [Web3Context.connect] Dev mode connection complete');
+          return;
+        } catch (devErr) {
+          console.error('❌ [Web3Context.connect] Dev mode connection failed:', devErr.message);
+          toast.error('Dev mode fallback failed: ' + devErr.message);
+          return;
+        }
+      }
+      
+      // ─ PRODUCTION: Require MetaMask ──────────────────────────────────────
+      console.error('❌ [Web3Context.connect] MetaMask not detected - PRODUCTION MODE');
       toast.error('MetaMask not detected! Please install MetaMask.', { duration: 5000 });
       window.open('https://metamask.io/download/', '_blank');
       return;
     }
+
     setConnecting(true);
     try {
+      console.log('📡 [Web3Context.connect] Checking current network');
       // Ensure we're on Ganache before connecting
       const provider = new ethers.BrowserProvider(window.ethereum);
       const net = await provider.getNetwork();
+      console.log('📡 [Web3Context.connect] Current network:', {
+        chainId: Number(net.chainId),
+        name: net.name,
+      });
+
       if (Number(net.chainId) !== GANACHE_CHAIN_ID) {
-        toast('Switching to Ganache Local network…', { icon: '🔄' });
+        console.log('🔄 [Web3Context.connect] Switching to Hardhat network (31337)');
+        toast('Switching to Hardhat Local network…', { icon: '🔄' });
         await switchToLocalNetwork();
       }
 
+      console.log('🔑 [Web3Context.connect] Requesting wallet access');
       const addr = await connectWallet();
+      console.log('✅ [Web3Context.connect] Account connected:', addr);
+
       setAccount(addr);
       localStorage.setItem('blockshop_account', addr);
 
@@ -175,11 +273,19 @@ export function Web3Provider({ children }) {
 
       // Fetch balance directly
       const bal = await updatedProvider.getBalance(addr);
-      setBalance(ethers.formatEther(bal));
+      const balEth = ethers.formatEther(bal);
+      console.log('💰 [Web3Context.connect] Account balance:', balEth, 'ETH');
+      setBalance(balEth);
 
       toast.success(`Connected: ${shortenAddress(addr)}`);
       loadDeployment();
+
+      console.log('✅ [Web3Context.connect] Connection complete');
     } catch (err) {
+      console.error('❌ [Web3Context.connect] Connection failed:', {
+        code: err.code,
+        message: err.message,
+      });
       if (err.code !== 4001) toast.error(err.message || 'Connection failed');
     } finally {
       setConnecting(false);
@@ -195,6 +301,19 @@ export function Web3Provider({ children }) {
   };
 
   const getSigner = async () => {
+    // ─ DEVELOPMENT MODE: Use test wallet from Hardhat ─────────────────────
+    if (!window.ethereum && (DEV_MODE || process.env.NODE_ENV === 'development')) {
+      console.log('🔧 [getSigner] DEV MODE: Using Hardhat test wallet');
+      const provider = new ethers.JsonRpcProvider(GANACHE_RPC_URL);
+      
+      // Use the test account that was connected (Account #2 - Buyer)
+      const testAccount = DEV_TEST_ACCOUNTS[2];
+      const wallet = new ethers.Wallet(testAccount.privateKey, provider);
+      console.log('🔑 [getSigner] Returning test wallet for:', wallet.address);
+      return wallet;
+    }
+    
+    // ─ PRODUCTION MODE: Use MetaMask ─────────────────────────────────────
     if (!window.ethereum) throw new Error('MetaMask not found');
     const provider = new ethers.BrowserProvider(window.ethereum);
     return provider.getSigner();

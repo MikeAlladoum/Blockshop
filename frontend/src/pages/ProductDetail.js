@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { ethers } from 'ethers';
 import { productsAPI, shortenAddress, ORDER_STATUS } from '../utils/api';
 import { useWeb3 } from '../context/Web3Context';
 import { useCart } from '../context/CartContext';
+import { usePurchase } from '../hooks/usePurchase';
 import ProductCard from '../components/ProductCard';
 import toast from 'react-hot-toast';
 
@@ -22,6 +23,7 @@ export default function ProductDetail() {
   const navigate = useNavigate();
   const { account, getMarketplace, blockchainOnline, connect } = useWeb3();
   const { addItem, inCart } = useCart();
+  const { placeOrder, buying, lastTx, setLastTx } = usePurchase();
 
   const [product, setProduct] = useState(null);
   const [reviews, setReviews] = useState([]);
@@ -30,13 +32,20 @@ export default function ProductDetail() {
   const [selImg, setSelImg] = useState(0);
   const [qty, setQty] = useState(1);
   const [tab, setTab] = useState('desc');
-  const [buying, setBuying] = useState(false);
-  const [lastTx, setLastTx] = useState(null);
   const [shipping, setShipping] = useState('');
+
+  // Refresh product data from backend
+  const refreshProduct = useCallback(() => {
+    productsAPI
+      .getById(id)
+      .then(r => setProduct(r.data.product))
+      .catch(() => {});
+  }, [id]);
 
   useEffect(() => {
     setLoading(true);
-    productsAPI.getById(id)
+    productsAPI
+      .getById(id)
       .then(r => {
         setProduct(r.data.product);
         setReviews(r.data.reviews || []);
@@ -52,39 +61,102 @@ export default function ProductDetail() {
     if (!product) return '0';
     try {
       return (BigInt(product.priceWei.toString()) * BigInt(qty)).toString();
-    } catch { return '0'; }
+    } catch {
+      return '0';
+    }
   };
 
   const totalCostEth = () => {
-    try { return ethers.formatEther(totalCostWei()); }
-    catch { return '0'; }
+    try {
+      return ethers.formatEther(totalCostWei());
+    } catch {
+      return '0';
+    }
   };
 
   const handleBuyNow = async () => {
-    if (!account) { connect(); return; }
-    if (!blockchainOnline) {
-      toast.error('Blockchain not connected. Start Ganache to buy on-chain.', { duration: 5000 });
+    console.log('═══════════════════════════════════════════════════════════');
+    console.log('🛒 [handleBuyNow] CLICK DETECTED - Starting checkout flow');
+    console.log('═══════════════════════════════════════════════════════════');
+    
+    // LOG 1: CURRENT STATE AT CLICK TIME
+    console.log('📊 [handleBuyNow] STATE AT CLICK:', {
+      account: account || '(null)',
+      blockchainOnline: blockchainOnline,
+      shipping_value: shipping,
+      shipping_type: typeof shipping,
+      shipping_length: shipping?.length || 0,
+      productId: product?.id,
+      qty: qty,
+    });
+
+    // STEP 1: Check wallet
+    console.log('\n--- STEP 1: Wallet Check ---');
+    if (!account) {
+      console.log('❌ No wallet connected');
+      console.log('📱 Calling connect()...');
+      await connect();
+      console.log('✅ Connect() completed - waiting for context update');
+      console.log('⏸️  RETURNING - user must click Buy again after wallet connects');
       return;
     }
-    if (!shipping.trim()) { toast.error('Please enter a shipping address'); return; }
+    console.log('✅ Wallet connected:', account);
 
-    setBuying(true);
-    const tid = toast.loading('Initiating on-chain purchase…');
-    try {
-      const contract = await getMarketplace();
-      const cost = totalCostWei();
-      const tx = await contract.placeOrder(product.id, qty, shipping, { value: cost });
-      toast.loading(`Transaction sent: ${tx.hash.slice(0, 10)}…`, { id: tid });
-      const receipt = await tx.wait();
-      setLastTx(receipt.hash);
-      toast.success(`✅ Order placed on-chain!\nTx: ${receipt.hash.slice(0, 12)}…`, { id: tid, duration: 8000 });
-      productsAPI.getById(id).then(r => setProduct(r.data.product)).catch(() => {});
-    } catch (err) {
-      const msg = err.reason || err.message || 'Transaction failed';
-      toast.error(msg.length > 80 ? msg.slice(0, 80) + '…' : msg, { id: tid });
-    } finally {
-      setBuying(false);
+    // STEP 2: Validate shipping address (DETAILED)
+    console.log('\n--- STEP 2: Shipping Validation ---');
+    console.log('📋 Checking shipping state:');
+    console.log('   Raw value:', JSON.stringify(shipping));
+    console.log('   Type:', typeof shipping);
+    console.log('   Length:', shipping?.length);
+    console.log('   Trimmed:', JSON.stringify(shipping?.trim()));
+    console.log('   Is empty?:', !shipping || !shipping.trim());
+    
+    if (!shipping || !shipping.trim()) {
+      console.log('❌ VALIDATION FAILED: Shipping is empty!');
+      console.log('   Showing error toast...');
+      toast.error('Please enter a shipping address');
+      console.log('⏸️  RETURNING - execution blocked by validation');
+      return;
     }
+    console.log('✅ Shipping validated:', shipping);
+
+    // STEP 3: Validate blockchain
+    console.log('\n--- STEP 3: Blockchain Check ---');
+    if (!blockchainOnline) {
+      console.log('❌ Blockchain offline');
+      toast.error('Blockchain not connected. Is Hardhat running?');
+      console.log('⏸️  RETURNING - blockchain check failed');
+      return;
+    }
+    console.log('✅ Blockchain online');
+
+    // STEP 4: All validations passed - proceed
+    console.log('\n--- STEP 4: Proceed to Transaction ---');
+    console.log('✅ ALL VALIDATIONS PASSED');
+    console.log('📞 Calling placeOrder() with:');
+    console.log('   productId:', product.id);
+    console.log('   qty:', qty);
+    console.log('   shipping:', shipping);
+    console.log('   priceWei:', product.priceWei?.toString());
+    
+    const result = await placeOrder(
+      product.id,
+      qty,
+      shipping,
+      product.priceWei?.toString() || '0'
+    );
+
+    console.log('\n--- STEP 5: Transaction Result ---');
+    console.log('📤 placeOrder returned:', result);
+
+    if (result?.success) {
+      console.log('🎉 TRANSACTION SUCCESS');
+      console.log('🔄 Refreshing product data');
+      refreshProduct();
+    } else {
+      console.log('❌ Transaction did not complete');
+    }
+    console.log('═══════════════════════════════════════════════════════════\n');
   };
 
   if (loading) return (
@@ -152,7 +224,7 @@ export default function ProductDetail() {
               <div style={{ width: 32, height: 32, borderRadius: '50%', background: 'linear-gradient(135deg,var(--accent),var(--eth))', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, flexShrink: 0 }}>🏪</div>
               <div>
                 <div style={{ fontWeight: 600 }}>Seller</div>
-                <div style={{ fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--text2)' }}>{product.seller}</div>
+                <div style={{ fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--text2)', wordBreak: 'break-all' }}>{product.seller}</div>
               </div>
             </div>
 
@@ -180,15 +252,45 @@ export default function ProductDetail() {
             {/* Shipping */}
             <div>
               <label style={{ fontSize: 12, color: 'var(--text2)', display: 'block', marginBottom: 6 }}>Shipping Address (for on-chain purchase)</label>
-              <input value={shipping} onChange={e => setShipping(e.target.value)} className="form-control" placeholder="123 Main St, City, Country" style={{ fontSize: 13 }} />
+              <input 
+                value={shipping} 
+                onChange={e => {
+                  const newVal = e.target.value;
+                  console.log('📝 [Input onChange] Shipping input changed:', {
+                    newValue: newVal,
+                    length: newVal.length,
+                  });
+                  setShipping(newVal);
+                }}
+                className="form-control" 
+                placeholder="123 Main St, City, Country" 
+                style={{ fontSize: 13 }} 
+              />
+              <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 4 }}>
+                Current value: "{shipping}" (length: {shipping?.length || 0})
+              </div>
             </div>
 
             {/* Buttons */}
             <div style={{ display: 'flex', gap: 10 }}>
-              <button onClick={handleBuyNow} disabled={product.stock === 0 || buying} className="btn btn-eth btn-lg" style={{ flex: 1 }}>
-                {buying ? '⏳ Confirming…' : !account ? '🦊 Connect & Buy' : '⛓️ Buy with ETH'}
+              <button
+                onClick={handleBuyNow}
+                disabled={product.stock === 0 || buying}
+                className="btn btn-eth btn-lg"
+                style={{ flex: 1 }}
+              >
+                {buying
+                  ? '⏳ Confirming…'
+                  : !account
+                  ? '🦊 Connect & Buy'
+                  : '⛓️ Buy with ETH'}
               </button>
-              <button onClick={() => addItem(product)} disabled={product.stock === 0 || inCart(product.id)} className="btn btn-primary btn-lg" style={{ flex: 1 }}>
+              <button
+                onClick={() => addItem(product)}
+                disabled={product.stock === 0 || inCart(product.id)}
+                className="btn btn-primary btn-lg"
+                style={{ flex: 1 }}
+              >
                 {inCart(product.id) ? '✓ In Cart' : '🛒 Add to Cart'}
               </button>
             </div>

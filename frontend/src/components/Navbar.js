@@ -2,7 +2,6 @@ import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useWeb3 } from '../context/Web3Context';
 import { useCart } from '../context/CartContext';
-import { shortenAddress } from '../utils/api';
 
 export default function Navbar() {
   const { account, balance, bstBalance, connecting, connect, disconnect, blockchainOnline } = useWeb3();
@@ -112,8 +111,8 @@ export default function Navbar() {
               background: 'var(--bg3)', border: '1px solid var(--border2)', color: 'var(--text)', fontSize: 13, fontWeight: 500, cursor: 'pointer',
             }}>
               <div style={{ width: 22, height: 22, borderRadius: '50%', background: 'linear-gradient(135deg,#6366f1,#627eea)', flexShrink: 0 }} />
-              <span style={{ fontFamily: 'var(--mono)', fontSize: 12 }}>{shortenAddress(account)}</span>
-              <span style={{ fontSize: 10, color: 'var(--text3)' }}>▼</span>
+              <span style={{ fontFamily: 'var(--mono)', fontSize: 11, wordBreak: 'break-all', maxWidth: 140 }}>{account}</span>
+              <span style={{ fontSize: 10, color: 'var(--text3)', flexShrink: 0 }}>▼</span>
             </button>
 
             {dropOpen && (
@@ -166,7 +165,7 @@ export default function Navbar() {
           <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
             {account ? (
               <>
-                <div style={{ fontSize: 12, color: 'var(--text2)', fontFamily: 'var(--mono)', padding: '6px 12px', marginBottom: 4 }}>{shortenAddress(account)} · Ξ {parseFloat(balance).toFixed(4)}</div>
+                <div style={{ fontSize: 12, color: 'var(--text2)', fontFamily: 'var(--mono)', padding: '6px 12px', marginBottom: 4, wordBreak: 'break-all' }}>{account} · Ξ {parseFloat(balance).toFixed(4)}</div>
                 <button onClick={disconnect} className="btn btn-danger btn-full">Disconnect Wallet</button>
               </>
             ) : (

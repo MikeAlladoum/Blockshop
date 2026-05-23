@@ -9,12 +9,15 @@ const { initBlockchain } = require('./config/blockchain');
 
 const app = express();
 
-app.use(helmet({ crossOriginEmbedderPolicy: false }));
-app.use(compression());
-app.use(rateLimit({ windowMs: 15 * 60 * 1000, max: 500 }));
 app.use(cors({
   origin: [process.env.FRONTEND_URL || 'http://localhost:3000', 'http://localhost:3000'],
   credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+}));
+app.use(helmet({ 
+  crossOriginEmbedderPolicy: false,
+  crossOriginResourcePolicy: false,
 }));
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -29,12 +32,30 @@ app.use((err, req, res, next) => res.status(err.status || 500).json({ success: f
 
 const PORT = process.env.PORT || 5001;
 async function start() {
+  console.log('🔧 Starting server...');
   await initBlockchain();
-  app.listen(PORT, () => {
+  console.log('📡 Calling app.listen()...');
+  const server = app.listen(PORT, '127.0.0.1', () => {
     console.log(`\n  ╔══════════════════════════════════════════╗`);
     console.log(`  ║  🔗 BlockShop API  │  Port ${PORT}          ║`);
     console.log(`  ╚══════════════════════════════════════════╝\n`);
   });
+  
+  server.on('error', (err) => {
+    console.error('❌ Server error:', err);
+  });
+  
+  // Confirm server is listening
+  setTimeout(() => {
+    if (server.listening) {
+      console.log('✅ Server is listening!');
+    } else {
+      console.error('❌ Server failed to listen!');
+    }
+  }, 1000);
 }
-start();
+start().catch(err => {
+  console.error('❌ Failed to start:', err);
+  process.exit(1);
+});
 module.exports = app;

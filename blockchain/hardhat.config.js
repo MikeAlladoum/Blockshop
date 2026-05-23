@@ -18,10 +18,10 @@ module.exports = {
       accounts: process.env.PRIVATE_KEY ? [process.env.PRIVATE_KEY] : [],
     },
 
-    // Alias: "localhost" also points to Ganache so existing scripts still work
+    // Alias: "localhost" also points to Hardhat node
     localhost: {
-      url: "http://127.0.0.1:7545",
-      chainId: 1337,
+      url: "http://127.0.0.1:8545",
+      chainId: 31337,
     },
 
     // Remote networks

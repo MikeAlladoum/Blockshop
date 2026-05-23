@@ -27,29 +27,42 @@ async function initBlockchain() {
     const dep = loadDeployment();
     if (!dep) { console.warn('⚠️  No deployment.json — running in MOCK mode'); return false; }
 
-    provider = new ethers.JsonRpcProvider(process.env.ETH_RPC_URL || 'http://127.0.0.1:7545');
-    await provider.getNetwork(); // throws if unreachable
+    provider = new ethers.JsonRpcProvider(process.env.ETH_RPC_URL || 'http://127.0.0.1:8545');
+    
+    // Test blockchain connection with timeout - but don't block startup
+    const timeoutPromise = new Promise((_, reject) => 
+      setTimeout(() => reject(new Error('Blockchain not ready')), 3000)
+    );
+    
+    try {
+      const network = await Promise.race([provider.getNetwork(), timeoutPromise]);
+      const mABI = loadABI('BlockShopMarketplace');
+      const tABI = loadABI('BlockShopToken');
 
-    const mABI = loadABI('BlockShopMarketplace');
-    const tABI = loadABI('BlockShopToken');
+      if (mABI.length) {
+        marketplaceContract = new ethers.Contract(dep.contracts.BlockShopMarketplace.address, mABI, provider);
+      }
+      if (tABI.length) {
+        tokenContract = new ethers.Contract(dep.contracts.BlockShopToken.address, tABI, provider);
+      }
 
-    if (mABI.length) {
-      marketplaceContract = new ethers.Contract(dep.contracts.BlockShopMarketplace.address, mABI, provider);
+      isConnected = true;
+      console.log('✅ Blockchain connected');
+      console.log('   Network    :', network.name);
+      console.log('   ChainId    :', network.chainId.toString());
+      console.log('   Marketplace:', dep.contracts.BlockShopMarketplace.address);
+      console.log('   BST Token  :', dep.contracts.BlockShopToken.address);
+    } catch (err) {
+      console.warn('⚠️  Blockchain not responding - MOCK mode active');
+      console.warn('   Reason:', err.message);
+      console.warn('   Make sure: npx hardhat node is running on 127.0.0.1:8545');
+      isConnected = false;
+      // Still load ABIs for contract interface but don't execute calls
     }
-    if (tABI.length) {
-      tokenContract = new ethers.Contract(dep.contracts.BlockShopToken.address, tABI, provider);
-    }
-
-    isConnected = true;
-    console.log('✅ Blockchain connected');
-    console.log('   Network    :', dep.network);
-    console.log('   ChainId    :', dep.chainId);
-    console.log('   Marketplace:', dep.contracts.BlockShopMarketplace.address);
-    console.log('   BST Token  :', dep.contracts.BlockShopToken.address);
-    return true;
+    
+    return true; // Server can start even if blockchain isn't ready
   } catch (err) {
-    console.warn('⚠️  Blockchain offline — MOCK mode active');
-    console.warn('   Start Ganache (GUI or CLI on port 7545), then: cd blockchain && npx hardhat run scripts/deploy.js --network ganache');
+    console.warn('⚠️  Blockchain initialization error:', err.message);
     return false;
   }
 }
